@@ -16,7 +16,11 @@ Press a shortcut and SnapSend:
 
 **Already in that app?** It screenshots the window you were in just before and pastes that instead. So you can be mid-conversation in Claude, press the key, and get the document you were just reading.
 
-**Gmail (optional):** one shortcut attaches the screenshot as a real file to the reply you're writing in Gmail in Google Chrome. If no reply is open, it clicks Reply on the email you're viewing.
+**Minimized?** It brings the app's window back first, then pastes.
+
+**Safe by design:** if the app won't come to the front, or its text box can't be found, it stops and tells you. It never pastes into the wrong app. The screenshot stays on your clipboard either way.
+
+**Gmail (optional):** one shortcut attaches the screenshot as a real file to the reply you're writing in Gmail in Google Chrome. If no reply is open, it clicks Reply on the email you're viewing. A minimized Chrome window gets restored.
 
 ## Setup (about 5 minutes)
 
@@ -55,12 +59,30 @@ Each app is one line in `targets`:
   bundle = "com.tinyspeck.slackmacgap", composer = { x = 0.50, y = 0.93 } },
 ```
 
-- **bundle**: the app's ID. Find it in Terminal with
-  `osascript -e 'id of app "Slack"'`
-- **composer**: where to click so the cursor lands in the text box, as a fraction of the window. `x = 0.5` is the middle, `y = 0.93` is near the bottom. Most chat apps work with these numbers.
-- **composerOffset**: use this instead for apps with a fixed-width sidebar (like Messages): pixels in from the window's bottom-right corner, e.g. `{ right = 250, bottom = 27 }`.
-- Leave both out to paste wherever the cursor already is.
-- **grabPreviousWhenInTarget = false**: turn off the "already in the app, grab the previous window" behavior for that app.
+**bundle** is the app's ID. Find it in Terminal with
+`osascript -e 'id of app "Slack"'`
+
+Then tell SnapSend how to put the cursor in the app's text box. Best to worst:
+
+1. **anchor** (best): the label of a button that sits inside the text box. SnapSend finds it on every press and clicks just to its left, so it works at any window size, shape, position or layout. Muse's microphone button is labeled `"Dictate a message"`:
+   `anchor = "Dictate a message"`
+   If the label belongs to the text box itself (Messages labels its box `"Message"`), click its middle instead:
+   `anchor = "Message", anchorClick = "center"`
+2. **composer**: a fixed spot as a fraction of the window. `x = 0.5` is the middle, `y = 0.93` is near the bottom. Works for most chat apps, but can miss if the app rearranges itself when the window is resized.
+3. **composerOffset**: a fixed spot in pixels in from the window's bottom-right corner, e.g. `{ right = 250, bottom = 27 }`.
+4. **None of them**: pastes wherever the cursor already is. Fine for apps that keep the cursor in their text box, but resizing or minimizing can lose it.
+
+To find an app's labels, open the Hammerspoon Console and run (with the app open, not minimized):
+
+```lua
+local function walk(e, d) if d > 40 then return end local l = e:attributeValue("AXDescription"); if l and l ~= "" then print(e:attributeValue("AXRole"), l) end for _, c in ipairs(e:attributeValue("AXChildren") or {}) do walk(c, d + 1) end end; walk(hs.axuielement.windowElement(hs.application.get("com.meta.endo"):mainWindow()), 0)
+```
+
+(Swap `com.meta.endo` for your app's bundle ID.)
+
+Some apps (Electron apps such as Claude's desktop app) don't expose labels; use `composer` for those.
+
+Per-app extras: **grabPreviousWhenInTarget = false** turns off the "already in the app, grab the previous window" behavior; **anchorOffset = 120** changes how far left of the anchor to click.
 
 ## Options
 
@@ -69,6 +91,7 @@ options = {
   showTiming = true,      -- "Claude: 380 ms" popup after each paste
   pasteDelay = 0,         -- seconds before Cmd+V
   settle     = 0,         -- seconds after the app comes forward, before clicking
+  debug      = false,     -- print each step to the Hammerspoon Console as [snapsend] lines
 }
 ```
 
@@ -78,7 +101,9 @@ If an app misses the paste or the click lands before it's ready, give that app i
 
 - **Nothing happens:** another app or macOS may own that shortcut. Avoid Shift+Cmd+3, 4, 5 (macOS screenshots) and Shift+Cmd+6 (Siri on newer macOS). Pick another key.
 - **Blank or failed screenshot:** check the Screen Recording permission, then quit and reopen Hammerspoon.
-- **Clicks the wrong spot:** adjust `composer` for that app.
+- **Clicks the wrong spot:** use `anchor` for that app if it has a labeled button in its text box, or adjust `composer`.
+- **Pastes nothing, no error:** set `debug = true` in options, try again, and read the `[snapsend]` lines in the Hammerspoon Console. They show each step: app in front, text box found, paste sent.
+- **"Couldn't find ...'s text box":** the app is on a screen without a chat box (e.g. a settings or goals tab). Open a chat and try again.
 - **Gmail says "attach failed":** check the Chrome setting above, and that a Gmail email is open.
 
 ## License

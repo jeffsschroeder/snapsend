@@ -5,18 +5,19 @@ local snapsend = require("snapsend")
 
 snapsend.start({
   targets = {
-    -- composer = where the text box is, as a fraction of the window
-    -- (x 0.5 = middle, y 0.93 = near the bottom).
+    -- composer = a fixed click spot, as a fraction of the window.
+    -- Claude's desktop app doesn't expose labels, so it uses this.
     { mods = {"cmd","shift"}, key = "7", name = "Claude",
       bundle = "com.anthropic.claudefordesktop", composer = { x = 0.50, y = 0.93 } },
 
+    -- anchor = a labeled button inside the text box. SnapSend clicks just to
+    -- its left, so it works at any window size or layout.
     { mods = {"cmd","shift"}, key = "8", name = "Muse",
-      bundle = "com.meta.endo",                  composer = { x = 0.50, y = 0.93 } },
+      bundle = "com.meta.endo", anchor = "Dictate a message" },
 
-    -- composerOffset = text box position in pixels from the window's
-    -- bottom-right corner. Better for apps with a fixed-width sidebar.
+    -- anchorClick = "center": the label belongs to the text box itself.
     { mods = {"cmd","shift"}, key = "9", name = "Messages",
-      bundle = "com.apple.MobileSMS",            composerOffset = { right = 250, bottom = 27 } },
+      bundle = "com.apple.MobileSMS", anchor = "Message", anchorClick = "center" },
   },
 
   -- Optional: attach the screenshot to a Gmail reply in Google Chrome.
@@ -24,5 +25,5 @@ snapsend.start({
   gmail = { mods = {"cmd","shift"}, key = "0", format = "JPEG" },
 
   -- Optional overrides. Defaults shown.
-  options = { showTiming = true },
+  options = { showTiming = true, debug = false },
 })

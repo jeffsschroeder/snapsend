@@ -59,9 +59,11 @@ end
 ----------------------------------------------------------------------
 local function sendToApp(t, opts)
   local t0       = hs.timer.absoluteTime()
+  local function log(m) if opts.debug then print(string.format("[snapsend] %s %d ms: %s", t.name, math.floor((hs.timer.absoluteTime() - t0) / 1e6), m)) end end
   local win      = hs.window.frontmostWindow()
   local app      = win and win:application()
   local inTarget = app and app:bundleID() == t.bundle
+  log("pressed; front app " .. tostring(app and app:bundleID()) .. ", inTarget=" .. tostring(inTarget))
 
   local src = win
   if inTarget and t.grabPreviousWhenInTarget ~= false then src = previousWindow(t.bundle) end
@@ -76,7 +78,17 @@ local function sendToApp(t, opts)
     hs.alert.show("Copied. " .. t.name .. " is not running.")
     return
   end
-  if not inTarget then target:activate() end
+  local restored, restoredWin = false, nil
+  if not inTarget then
+    -- Minimized? Bring a window back first; activate() alone leaves it in the Dock.
+    if #target:visibleWindows() == 0 then
+      for _, w in ipairs(target:allWindows()) do
+        if w:isMinimized() then w:unminimize(); restored = true; restoredWin = w; break end
+      end
+    end
+    target:activate()
+    if restoredWin then restoredWin:focus() end
+  end
 
   hs.pasteboard.clearContents()
   local ok, wrote = pcall(hs.pasteboard.writeObjects, img)
@@ -84,19 +96,11 @@ local function sendToApp(t, opts)
     if not copyImage(img) then hs.alert.show("Capture failed: clipboard"); return end
   end
 
-  local function finish()
-    if t.composer or t.composerOffset then
-      local w = target:mainWindow()
-      if w then
-        local f = w:frame()
-        if t.composerOffset then
-          hs.eventtap.leftClick({ x = f.x + f.w - t.composerOffset.right, y = f.y + f.h - t.composerOffset.bottom })
-        else
-          hs.eventtap.leftClick({ x = f.x + f.w * t.composer.x, y = f.y + f.h * t.composer.y })
-        end
-      end
-    end
-    hs.timer.doAfter(t.pasteDelay or opts.pasteDelay, function()
+  local function paste()
+    local delay = t.pasteDelay or opts.pasteDelay
+    if restored or t.anchor then delay = math.max(delay, restored and 0.08 or 0.03) end  -- let the text box take focus
+    hs.timer.doAfter(delay, function()
+      log("Cmd+V sent; clipboard types: " .. table.concat(hs.pasteboard.contentTypes() or {}, ","):sub(1, 120))
       hs.eventtap.keyStroke({"cmd"}, "v", 0)
       if opts.showTiming then
         local ms = math.floor((hs.timer.absoluteTime() - t0) / 1e6)
@@ -105,15 +109,105 @@ local function sendToApp(t, opts)
     end)
   end
 
+  local function finish()
+    local front = hs.application.frontmostApplication()
+    log("finish; restored=" .. tostring(restored) .. ", frontmost=" .. tostring(front and front:bundleID()))
+    -- Safety: never send Cmd+V to some other app.
+    if not (front and front:bundleID() == t.bundle) then
+      hs.alert.show("Couldn't bring " .. t.name .. " forward. Screenshot is on your clipboard.")
+      return
+    end
+    -- Anchor click: if the app labels a button inside its text box
+    -- (t.anchor, e.g. "Dictate a message"), find it and click a little to its
+    -- left (t.anchorOffset points, default 120). Done on every press, so it
+    -- follows the box through resizes, layout changes and restores. The found
+    -- button is remembered; if it has moved or gone, it is searched again.
+    if t.anchor then
+      local function locate()
+        local p, z
+        if t._anchorEl then
+          p, z = t._anchorEl:attributeValue("AXPosition"), t._anchorEl:attributeValue("AXSize")
+          if p and z and t._anchorEl:attributeValue("AXDescription") ~= t.anchor then p = nil end
+          if p and z then log("anchor from cache") return p, z end
+        end
+        t._anchorEl = nil
+        local w = target:focusedWindow() or target:mainWindow()
+        local function walk(e, d)
+          if t._anchorEl or d > 40 then return end
+          if e:attributeValue("AXDescription") == t.anchor then t._anchorEl = e; return end
+          for _, c in ipairs(e:attributeValue("AXChildren") or {}) do walk(c, d + 1) end
+        end
+        if w then walk(hs.axuielement.windowElement(w), 0) end
+        if t._anchorEl then p, z = t._anchorEl:attributeValue("AXPosition"), t._anchorEl:attributeValue("AXSize") end
+        log("anchor searched, found=" .. tostring(p ~= nil))
+        return p, z
+      end
+      -- After a restore the app may still be rebuilding its screen: retry.
+      local tries = 0
+      local function attempt()
+        tries = tries + 1
+        local p, z = locate()
+        if p and z then
+          -- anchorClick = "center": the anchor IS the text box, click its middle.
+          local x = (t.anchorClick == "center") and (p.x + z.w / 2) or (p.x - (t.anchorOffset or 120))
+          hs.eventtap.leftClick({ x = x, y = p.y + z.h / 2 }, 20000)
+          paste()
+        elseif restored and tries < 7 then
+          hs.timer.doAfter(0.1, attempt)
+        else
+          hs.alert.show("Couldn't find " .. t.name .. "'s text box (open a chat?). Screenshot is on your clipboard.")
+        end
+      end
+      attempt()
+      return
+    end
+    if t.composer or t.composerOffset then
+      local w = target:mainWindow()
+      if w then
+        local f = w:frame()
+        if t.composerOffset then
+          hs.eventtap.leftClick({ x = f.x + f.w - t.composerOffset.right, y = f.y + f.h - t.composerOffset.bottom }, 20000)
+        else
+          hs.eventtap.leftClick({ x = f.x + f.w * t.composer.x, y = f.y + f.h * t.composer.y }, 20000)
+        end
+      end
+    end
+    paste()
+  end
+
   if inTarget then
     finish()
   else
-    local start = hs.timer.secondsSinceEpoch()
+    local start, lastNudge = hs.timer.secondsSinceEpoch(), hs.timer.secondsSinceEpoch()
+    log("waiting for app; restored=" .. tostring(restored) .. ", visibleWindows=" .. #target:visibleWindows())
     hs.timer.waitUntil(function()
       local fw = hs.application.frontmostApplication()
-      return (fw and fw:bundleID() == t.bundle)
-          or (hs.timer.secondsSinceEpoch() - start > opts.activateTimeout)
-    end, function() hs.timer.doAfter(t.settle or opts.settle, finish) end, t.poll or opts.poll)
+      local fwin = target:focusedWindow()
+      local now = hs.timer.secondsSinceEpoch()
+      local ready = fw and fw:bundleID() == t.bundle and fwin and not fwin:isMinimized()
+      -- macOS sometimes ignores one activate request; keep asking.
+      if not ready and now - lastNudge > 0.15 then
+        lastNudge = now
+        target:activate()
+        if restoredWin then restoredWin:focus() end
+      end
+      return ready or (now - start > opts.activateTimeout)
+    end, function()
+      if not restored then hs.timer.doAfter(t.settle or opts.settle, finish); return end
+      -- Restored from the Dock: wait until the window stops moving (the
+      -- un-minimize animation), so positions read from it are final.
+      local last, still, tries = nil, 0, 0
+      local waiter
+      waiter = hs.timer.doEvery(0.03, function()
+        tries = tries + 1
+        local w = target:focusedWindow()
+        local f = w and w:frame()
+        local key = f and string.format("%.0f,%.0f,%.0f,%.0f", f.x, f.y, f.w, f.h)
+        if key and key == last then still = still + 1 else still = 0 end
+        last = key
+        if still >= 3 or tries > 40 then waiter:stop(); hs.timer.doAfter(0.1, finish) end
+      end)
+    end, t.poll or opts.poll)
   end
 end
 
@@ -128,6 +222,7 @@ local GMAIL_FIND_TAB = [[
 tell application "Google Chrome"
   repeat with w in windows
     if URL of active tab of w contains "mail.google.com" then
+      if minimized of w then set minimized of w to false
       set index of w to 1
       activate
       return "ok"
@@ -139,6 +234,7 @@ tell application "Google Chrome"
       set i to i + 1
       if URL of tb contains "mail.google.com" then
         set active tab index of w to i
+        if minimized of w then set minimized of w to false
         set index of w to 1
         activate
         return "ok"
