@@ -4,7 +4,7 @@ One keystroke on a Mac: screenshot the window you're looking at and drop it stra
 
 About 0.4 seconds from keypress to pasted image. The Gmail shortcut takes about 0.5 to 3 seconds: bigger windows make bigger files, and opening a reply box adds a second or two.
 
-<!-- DEMO GIF HERE -->
+![SnapSend demo: one keystroke drops a window screenshot into Claude, Muse, Messages and a Gmail draft](docs/demo.gif)
 
 ## What it does
 
