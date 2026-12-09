@@ -35,6 +35,7 @@ local function copyImage(img)
     if f then
       local data = f:read("*all")
       f:close()
+      os.remove(TMP_PNG)   -- don't leave a copy of the screenshot in /tmp
       if data and #data > 0 then
         local ok, wrote = pcall(hs.pasteboard.writeDataForUTI, nil, "public.png", data)
         if ok and wrote then return true end
@@ -80,8 +81,16 @@ local function sendToApp(t, opts)
   end
   local restored, restoredWin = false, nil
   if not inTarget then
-    -- Minimized? Bring a window back first; activate() alone leaves it in the Dock.
-    if #target:visibleWindows() == 0 then
+    -- Apps with several windows (e.g. a Messages conversation popped out):
+    -- go to the window you used last, restoring it if it's minimized.
+    local id = M._lastWin[t.bundle]
+    local last = id and hs.window.get(id)
+    if last and last:application() and last:application():bundleID() == t.bundle then
+      restoredWin = last
+      if last:isMinimized() then last:unminimize(); restored = true end
+      log("last-used window " .. id .. (restored and " (restored)" or ""))
+    elseif #target:visibleWindows() == 0 then
+      -- No remembered window and none showing: restore a minimized one.
       for _, w in ipairs(target:allWindows()) do
         if w:isMinimized() then w:unminimize(); restored = true; restoredWin = w; break end
       end
@@ -100,7 +109,13 @@ local function sendToApp(t, opts)
     local delay = t.pasteDelay or opts.pasteDelay
     if restored or t.anchor then delay = math.max(delay, restored and 0.08 or 0.03) end  -- let the text box take focus
     hs.timer.doAfter(delay, function()
-      log("Cmd+V sent; clipboard types: " .. table.concat(hs.pasteboard.contentTypes() or {}, ","):sub(1, 120))
+      -- Last check right before pasting: the app may have lost focus since.
+      local front = hs.application.frontmostApplication()
+      if not (front and front:bundleID() == t.bundle) then
+        hs.alert.show(t.name .. " lost focus. Screenshot is on your clipboard.")
+        return
+      end
+      if opts.debug then log("Cmd+V sent; clipboard types: " .. table.concat(hs.pasteboard.contentTypes() or {}, ","):sub(1, 120)) end
       hs.eventtap.keyStroke({"cmd"}, "v", 0)
       if opts.showTiming then
         local ms = math.floor((hs.timer.absoluteTime() - t0) / 1e6)
@@ -123,33 +138,48 @@ local function sendToApp(t, opts)
     -- follows the box through resizes, layout changes and restores. The found
     -- button is remembered; if it has moved or gone, it is searched again.
     if t.anchor then
+      -- Returns the anchor's position, size and the window frame, or nil.
+      -- The cached button is tied to the window it was found in, so an app
+      -- with two windows (Messages) never clicks the box in the wrong one.
       local function locate()
-        local p, z
-        if t._anchorEl then
-          p, z = t._anchorEl:attributeValue("AXPosition"), t._anchorEl:attributeValue("AXSize")
-          if p and z and t._anchorEl:attributeValue("AXDescription") ~= t.anchor then p = nil end
-          if p and z then log("anchor from cache") return p, z end
-        end
-        t._anchorEl = nil
         local w = target:focusedWindow() or target:mainWindow()
+        if not w then return nil end
+        local wid, wf = w:id(), w:frame()
+        local function inside(p, z)
+          local cx, cy = p.x + z.w / 2, p.y + z.h / 2
+          return cx >= wf.x and cx <= wf.x + wf.w and cy >= wf.y and cy <= wf.y + wf.h
+        end
+        local p, z
+        if t._anchorEl and t._anchorWin == wid then
+          p, z = t._anchorEl:attributeValue("AXPosition"), t._anchorEl:attributeValue("AXSize")
+          if p and z and t._anchorEl:attributeValue("AXDescription") == t.anchor and inside(p, z) then
+            log("anchor from cache") return p, z, wf
+          end
+        end
+        t._anchorEl, t._anchorWin, p, z = nil, nil, nil, nil
+        local found
         local function walk(e, d)
-          if t._anchorEl or d > 40 then return end
-          if e:attributeValue("AXDescription") == t.anchor then t._anchorEl = e; return end
+          if found or d > 40 then return end
+          if e:attributeValue("AXDescription") == t.anchor then found = e; return end
           for _, c in ipairs(e:attributeValue("AXChildren") or {}) do walk(c, d + 1) end
         end
-        if w then walk(hs.axuielement.windowElement(w), 0) end
-        if t._anchorEl then p, z = t._anchorEl:attributeValue("AXPosition"), t._anchorEl:attributeValue("AXSize") end
+        walk(hs.axuielement.windowElement(w), 0)
+        if found then
+          p, z = found:attributeValue("AXPosition"), found:attributeValue("AXSize")
+          if p and z and inside(p, z) then t._anchorEl, t._anchorWin = found, wid else p, z = nil, nil end
+        end
         log("anchor searched, found=" .. tostring(p ~= nil))
-        return p, z
+        return p, z, wf
       end
       -- After a restore the app may still be rebuilding its screen: retry.
       local tries = 0
       local function attempt()
         tries = tries + 1
-        local p, z = locate()
+        local p, z, wf = locate()
         if p and z then
           -- anchorClick = "center": the anchor IS the text box, click its middle.
           local x = (t.anchorClick == "center") and (p.x + z.w / 2) or (p.x - (t.anchorOffset or 120))
+          x = math.max(x, wf.x + 8)   -- very narrow window: never click outside it
           hs.eventtap.leftClick({ x = x, y = p.y + z.h / 2 }, 20000)
           paste()
         elseif restored and tries < 7 then
@@ -162,7 +192,7 @@ local function sendToApp(t, opts)
       return
     end
     if t.composer or t.composerOffset then
-      local w = target:mainWindow()
+      local w = target:focusedWindow() or target:mainWindow()
       if w then
         local f = w:frame()
         if t.composerOffset then
@@ -182,9 +212,11 @@ local function sendToApp(t, opts)
     log("waiting for app; restored=" .. tostring(restored) .. ", visibleWindows=" .. #target:visibleWindows())
     hs.timer.waitUntil(function()
       local fw = hs.application.frontmostApplication()
-      local fwin = target:focusedWindow()
       local now = hs.timer.secondsSinceEpoch()
-      local ready = fw and fw:bundleID() == t.bundle and fwin and not fwin:isMinimized()
+      -- Cheap app check first; only ask for the window once the app is in front.
+      local fwin = fw and fw:bundleID() == t.bundle and target:focusedWindow()
+      local ready = fwin and not fwin:isMinimized()
+          and (not restoredWin or fwin:id() == restoredWin:id())
       -- macOS sometimes ignores one activate request; keep asking.
       if not ready and now - lastNudge > 0.15 then
         lastNudge = now
@@ -193,6 +225,16 @@ local function sendToApp(t, opts)
       end
       return ready or (now - start > opts.activateTimeout)
     end, function()
+      -- Timed out with the app in front but a different window focused (e.g.
+      -- the other Messages window): don't paste into the wrong conversation.
+      if restoredWin then
+        local fwin = target:focusedWindow()
+        local front = hs.application.frontmostApplication()
+        if front and front:bundleID() == t.bundle and not (fwin and fwin:id() == restoredWin:id()) then
+          hs.alert.show("Couldn't bring that " .. t.name .. " window forward. Screenshot is on your clipboard.")
+          return
+        end
+      end
       if not restored then hs.timer.doAfter(t.settle or opts.settle, finish); return end
       -- Restored from the Dock: wait until the window stops moving (the
       -- un-minimize animation), so positions read from it are final.
@@ -331,12 +373,30 @@ end
 -- Public API
 ----------------------------------------------------------------------
 M.hotkeys = {}
+M._lastWin = {}   -- bundle ID -> id of the window you last focused in that app
 
 function M.start(cfg)
   cfg = cfg or {}
   local opts = {}
   for k, v in pairs(M.defaults) do opts[k] = v end
   for k, v in pairs(cfg.options or {}) do opts[k] = v end
+
+  -- Remember the last window you used in each target app.
+  local watched = {}
+  for _, t in ipairs(cfg.targets or {}) do
+    watched[t.bundle] = true
+    local a = hs.application.get(t.bundle)
+    local w = a and a:focusedWindow()
+    if w then M._lastWin[t.bundle] = w:id() end
+  end
+  M._wf = hs.window.filter.new(function(w)
+    local a = w and w:application()
+    return a ~= nil and watched[a:bundleID()] == true
+  end)
+  M._wf:subscribe(hs.window.filter.windowFocused, function(w)
+    local a = w and w:application()
+    if a then M._lastWin[a:bundleID()] = w:id() end
+  end)
 
   for _, t in ipairs(cfg.targets or {}) do
     table.insert(M.hotkeys, hs.hotkey.bind(t.mods, t.key, function() sendToApp(t, opts) end))
@@ -351,6 +411,7 @@ end
 function M.stop()
   for _, h in ipairs(M.hotkeys) do h:delete() end
   M.hotkeys = {}
+  if M._wf then M._wf:unsubscribeAll(); M._wf = nil end
 end
 
 return M

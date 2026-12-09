@@ -18,6 +18,8 @@ Press a shortcut and SnapSend:
 
 **Minimized?** It brings the app's window back first, then pastes.
 
+**Several windows?** It goes to the window you used last in that app (say, a Messages conversation you popped out), even if that window is minimized.
+
 **Safe by design:** if the app won't come to the front, or its text box can't be found, it stops and tells you. It never pastes into the wrong app. The screenshot stays on your clipboard either way.
 
 **Gmail (optional):** one shortcut attaches the screenshot as a real file to the reply you're writing in Gmail in Google Chrome. If no reply is open, it clicks Reply on the email you're viewing. A minimized Chrome window gets restored.
