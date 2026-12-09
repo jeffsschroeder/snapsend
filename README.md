@@ -6,6 +6,12 @@ About 0.4 seconds from keypress to pasted image. The Gmail shortcut takes about 
 
 ![SnapSend demo: one keystroke drops a window screenshot into Claude, Muse, Messages and a Gmail draft](docs/demo.gif)
 
+## Why I built this
+
+I built this in Claude Code in one afternoon. I'm a filmmaker, not a programmer. Mostly writing, directing, creating treatments, and helping with my terrible dyslexia and dyscalculia to find consistency issues, logical threads, and continuity issues within my scripts. I do a lot of screenshotting and pasting into these various apps. It saves a lot of time. If you're anything like me, most of your work in Claude, ChatGPT, or Muse is spent screen grabbing things. This has improved my productivity greatly. Not everyone uses the same AI model, so you can easily swap out Muse for ChatGPT or any other thing you use that you screenshot a lot into.
+
+Jeffrey S Schroeder
+
 ## What it does
 
 Press a shortcut and SnapSend:
@@ -24,7 +30,17 @@ Press a shortcut and SnapSend:
 
 **Gmail (optional):** one shortcut attaches the screenshot as a real file to the reply you're writing in Gmail in Google Chrome. If no reply is open, it clicks Reply on the email you're viewing. A minimized Chrome window gets restored.
 
-## Setup (about 5 minutes)
+## Install (one line)
+
+Open Terminal and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jeffsschroeder/snapsend/main/install.sh | bash
+```
+
+It installs Hammerspoon (with Homebrew, if you have it), copies SnapSend into `~/.hammerspoon/`, and adds the shortcuts to your `init.lua`. If you already have an `init.lua`, it's backed up first and nothing in it is removed. Then turn on the two permissions it shows you (step 2 below) and click Reload Config.
+
+## Manual setup (about 5 minutes)
 
 1. **Install [Hammerspoon](https://www.hammerspoon.org/)** (free). Open it once.
 2. **Give Hammerspoon two permissions** in System Settings > Privacy & Security:
