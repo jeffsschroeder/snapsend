@@ -79,6 +79,11 @@ local function sendToApp(t, opts)
     hs.alert.show("Copied. " .. t.name .. " is not running.")
     return
   end
+  -- Electron apps (Claude, Slack...) hide their screen from accessibility
+  -- until asked; this turns it on so the text box can be found by name.
+  if t.electron then
+    pcall(function() hs.axuielement.applicationElement(target):setAttributeValue("AXManualAccessibility", true) end)
+  end
   local restored, restoredWin = false, nil
   if not inTarget then
     -- Apps with several windows (e.g. a Messages conversation popped out):
@@ -124,6 +129,20 @@ local function sendToApp(t, opts)
     end)
   end
 
+  -- Fixed-position click (fraction of the window, or points from its
+  -- bottom-right corner). Used when there's no anchor, or it isn't found.
+  local function clickComposer()
+    if not (t.composer or t.composerOffset) then return end
+    local w = target:focusedWindow() or target:mainWindow()
+    if not w then return end
+    local f = w:frame()
+    if t.composerOffset then
+      hs.eventtap.leftClick({ x = f.x + f.w - t.composerOffset.right, y = f.y + f.h - t.composerOffset.bottom }, 20000)
+    else
+      hs.eventtap.leftClick({ x = f.x + f.w * t.composer.x, y = f.y + f.h * t.composer.y }, 20000)
+    end
+  end
+
   local function finish()
     local front = hs.application.frontmostApplication()
     log("finish; restored=" .. tostring(restored) .. ", frontmost=" .. tostring(front and front:bundleID()))
@@ -159,7 +178,7 @@ local function sendToApp(t, opts)
         t._anchorEl, t._anchorWin, p, z = nil, nil, nil, nil
         local found
         local function walk(e, d)
-          if found or d > 40 then return end
+          if found or d > 60 then return end
           if e:attributeValue("AXDescription") == t.anchor then found = e; return end
           for _, c in ipairs(e:attributeValue("AXChildren") or {}) do walk(c, d + 1) end
         end
@@ -179,11 +198,35 @@ local function sendToApp(t, opts)
         if p and z then
           -- anchorClick = "center": the anchor IS the text box, click its middle.
           local x = (t.anchorClick == "center") and (p.x + z.w / 2) or (p.x - (t.anchorOffset or 120))
+          if t.anchorClick == "box" then
+            -- anchorClick = "box": the anchor is a button inside the text box.
+            -- Find the box around it (the smallest element that contains the
+            -- button and is much wider than it) and click the box's middle,
+            -- level with the button. Nothing is measured in fixed points.
+            local cx, cy = p.x + z.w / 2, p.y + z.h / 2
+            local best, bestArea
+            local function walk(e, d)
+              if d > 60 then return end
+              local ep, ez = e:attributeValue("AXPosition"), e:attributeValue("AXSize")
+              if ep and ez and ez.w >= z.w * 4 and ez.w < wf.w and cx >= ep.x and cx <= ep.x + ez.w and cy >= ep.y and cy <= ep.y + ez.h then
+                local area = ez.w * ez.h
+                if not bestArea or area < bestArea then best, bestArea = { x = ep.x, w = ez.w }, area end
+              end
+              for _, c in ipairs(e:attributeValue("AXChildren") or {}) do walk(c, d + 1) end
+            end
+            local w = target:focusedWindow() or target:mainWindow()
+            if w then walk(hs.axuielement.windowElement(w), 0) end
+            if best then x = best.x + best.w / 2 end
+            log("box " .. (best and string.format("found, click x=%.0f", x) or "not found, using offset"))
+          end
           x = math.max(x, wf.x + 8)   -- very narrow window: never click outside it
           hs.eventtap.leftClick({ x = x, y = p.y + z.h / 2 }, 20000)
           paste()
-        elseif restored and tries < 7 then
+        elseif (restored or t.electron) and tries < 7 then
           hs.timer.doAfter(0.1, attempt)
+        elseif t.composer or t.composerOffset then
+          log("anchor not found; using composer position")
+          clickComposer(); paste()
         else
           hs.alert.show("Couldn't find " .. t.name .. "'s text box (open a chat?). Screenshot is on your clipboard.")
         end
@@ -191,17 +234,7 @@ local function sendToApp(t, opts)
       attempt()
       return
     end
-    if t.composer or t.composerOffset then
-      local w = target:focusedWindow() or target:mainWindow()
-      if w then
-        local f = w:frame()
-        if t.composerOffset then
-          hs.eventtap.leftClick({ x = f.x + f.w - t.composerOffset.right, y = f.y + f.h - t.composerOffset.bottom }, 20000)
-        else
-          hs.eventtap.leftClick({ x = f.x + f.w * t.composer.x, y = f.y + f.h * t.composer.y }, 20000)
-        end
-      end
-    end
+    clickComposer()
     paste()
   end
 

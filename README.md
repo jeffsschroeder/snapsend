@@ -66,10 +66,11 @@ Each app is one line in `targets`:
 
 Then tell SnapSend how to put the cursor in the app's text box. Best to worst:
 
-1. **anchor** (best): the label of a button that sits inside the text box. SnapSend finds it on every press and clicks just to its left, so it works at any window size, shape, position or layout. Muse's microphone button is labeled `"Dictate a message"`:
-   `anchor = "Dictate a message"`
-   If the label belongs to the text box itself (Messages labels its box `"Message"`), click its middle instead:
+1. **anchor** (best): a label SnapSend looks up on every press, so it works at any window size, shape, position or layout.
+   If the label belongs to the text box itself (Messages labels its box `"Message"`, Claude `"Write your prompt to Claude"`), click its middle:
    `anchor = "Message", anchorClick = "center"`
+   If only a button inside the box has a label (Muse's microphone is `"Dictate a message"`), SnapSend finds the box around that button and clicks the box's middle:
+   `anchor = "Dictate a message", anchorClick = "box"`
 2. **composer**: a fixed spot as a fraction of the window. `x = 0.5` is the middle, `y = 0.93` is near the bottom. Works for most chat apps, but can miss if the app rearranges itself when the window is resized.
 3. **composerOffset**: a fixed spot in pixels in from the window's bottom-right corner, e.g. `{ right = 250, bottom = 27 }`.
 4. **None of them**: pastes wherever the cursor already is. Fine for apps that keep the cursor in their text box, but resizing or minimizing can lose it.
@@ -82,9 +83,9 @@ local function walk(e, d) if d > 40 then return end local l = e:attributeValue("
 
 (Swap `com.meta.endo` for your app's bundle ID.)
 
-Some apps (Electron apps such as Claude's desktop app) don't expose labels; use `composer` for those.
+Electron apps (Claude's desktop app, Slack, Discord...) hide their labels until asked. Add `electron = true` to that app's entry and its labels show up (Claude's text box is `"Write your prompt to Claude"`). If you set both `anchor` and `composer`, `composer` is used only when the anchor can't be found.
 
-Per-app extras: **grabPreviousWhenInTarget = false** turns off the "already in the app, grab the previous window" behavior; **anchorOffset = 120** changes how far left of the anchor to click.
+Per-app extras: **grabPreviousWhenInTarget = false** turns off the "already in the app, grab the previous window" behavior; **anchorClick = "box"** clicks the middle of the text box around the anchor button (used for Muse, whose text field has no label of its own); without it, SnapSend clicks **anchorOffset** points (default 120) left of the anchor.
 
 ## Options
 

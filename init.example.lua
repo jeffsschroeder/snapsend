@@ -5,15 +5,17 @@ local snapsend = require("snapsend")
 
 snapsend.start({
   targets = {
-    -- composer = a fixed click spot, as a fraction of the window.
-    -- Claude's desktop app doesn't expose labels, so it uses this.
+    -- Claude's desktop app (Electron) hides its labels until asked:
+    -- electron = true turns them on so its text box can be found by name.
     { mods = {"cmd","shift"}, key = "7", name = "Claude",
-      bundle = "com.anthropic.claudefordesktop", composer = { x = 0.50, y = 0.93 } },
+      bundle = "com.anthropic.claudefordesktop", electron = true,
+      anchor = "Write your prompt to Claude", anchorClick = "center" },
 
-    -- anchor = a labeled button inside the text box. SnapSend clicks just to
-    -- its left, so it works at any window size or layout.
+    -- anchor = a labeled button inside the text box. anchorClick = "box"
+    -- finds the text box around that button and clicks its middle, so it
+    -- works at any window size or layout.
     { mods = {"cmd","shift"}, key = "8", name = "Muse",
-      bundle = "com.meta.endo", anchor = "Dictate a message" },
+      bundle = "com.meta.endo", anchor = "Dictate a message", anchorClick = "box" },
 
     -- anchorClick = "center": the label belongs to the text box itself.
     { mods = {"cmd","shift"}, key = "9", name = "Messages",
